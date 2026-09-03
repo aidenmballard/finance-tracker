@@ -1,174 +1,149 @@
-import pandas as pd
-from decimal import Decimal, ROUND_HALF_UP
-import tkinter as tk
-from tkinter import ttk
+# Aiden Ballard - 7/8/2026
+
 from datetime import datetime
-import matplotlib.pyplot as plt
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from datetime import date
+import calendar
 
-FILE = "payments.csv"
+# Class for the payments
+class payments:
+    # Keeps track of the total payments
+    total = 0
+    def __init__(self, amount, date_of, type):
+        self.amount = amount
+        self.date_of = date_of
+        self.type = type
+        payments.total += amount
+    def __str__(self):
+        return f"{self.__class__.__name__} - {self.amount:,.2f}  - {self.date_of} - {self.type}"
 
-import os
+# Class for the expenses
+class expenses:
+    # Keeps track of the total expenses
+    total = 0
+    def __init__(self, amount, date_of, monthly, yearly):
+        self.amount = amount
+        self.date_of = date_of
+        self.monthly = monthly
+        self.yearly = yearly
+        expenses.total += amount
+    def __str__(self):
+        return f"{self.__class__.__name__} - {self.amount:,.2f}  - {self.date_of} - {self.monthly} - {self.yearly}"
 
-if not os.path.exists(FILE):
-    df = pd.DataFrame(columns=["Amount", "Date", "Type", "Method"])
-    df.to_csv(FILE, index=False)
+# Class for the monthly report
+class monthly_report:
+    def __init__(self, month):
+        self.month = month
+        self.income = get_monthly_income(month)
+        self.monthly_expenses, self.yearly_expenses, self.other_expenses, self.total_expenses = get_monthly_expenses(month)
 
-def calculate():
-    df = pd.read_csv(FILE)
+    def __str__(self):
+        today = date.today()
 
-    money = df['Amount'].apply(lambda x: Decimal(str(x)) if pd.notna(x) else Decimal('0'))
-    dates = pd.to_datetime(df['Date'], format='%m/%d/%y', errors='coerce')
+        if self.month == today.month:
+            return (
+                f"{self.__class__.__name__} - Month: {self.month}\n"
+                f"Income: {self.income:,.2f}\n"
+                f"Monthly Expenses: {self.monthly_expenses:,.2f}\n"
+                f"Yearly Expenses: {self.yearly_expenses:,.2f}\n"
+                f"Other Expenses: {self.other_expenses:,.2f}\n"
+                f"Total Expenses: {self.total_expenses:,.2f}\n"
+                f"Today's Date: {today}"
+            )
+        else:
+            last_day = calendar.monthrange(today.year, self.month)[1]
+            difference = round(self.income - self.total_expenses, 2)
+            return (
+                f"{self.__class__.__name__} - Month: {self.month}\n"
+                f"Income: {self.income:,.2f}\n"
+                f"Monthly Expenses: {self.monthly_expenses:,.2f} - Expected: {self.income * 0.5:,.2f}\n"
+                f"Yearly Expenses: {self.yearly_expenses:,.2f}\n"
+                f"Other Expenses: {self.other_expenses:,.2f} - Expected: {self.income * 0.3:,.2f}\n"
+                f"Total Expenses: {self.total_expenses:,.2f}\n"
+                f"Savings: {difference:,.2f} - Expected: {self.income * 0.2:,.2f}\n"
+                f"Last Day of Month: {today.year}-{self.month:02d}-{last_day:02d}"
+            )
 
-    now = pd.Timestamp.now()
-    current = (dates.dt.month == now.month) & (dates.dt.year == now.year)
+# The list of created objects and queries
+created_object_list = []
+queries = []
 
-    positive = df['Type'] == '+'
-    negative = df['Type'] == '-'
+# Helper method to parse raw data into a class instance
+def parse_data(class_name, raw_data):
+    parsed = []
+    for f in raw_data:
+        if f == "True":
+            parsed.append(True)
+        elif f == "False":
+            parsed.append(False)
+        else:
+            try:
+                parsed.append(float(f))
+            except ValueError:
+                try:
+                    parsed.append(datetime.strptime(f, "%Y-%m-%d").date())
+                except ValueError:
+                    parsed.append(f)
+    cls = globals()[class_name]
+    return cls(*parsed)
 
-    income = money[positive & current].sum()
-    expenses = money[negative & current].sum()
+# Method to add objects and queries to the database
+def add_object(class_name, data):
+    cls = globals()[class_name]
+    obj = cls(*data)
+    created_object_list.append(obj)
 
-    income = Decimal(str(income))
-    expenses = Decimal(str(expenses))
+def add_query(class_name, data):
+    cls = globals()[class_name]
+    obj = cls(*data)
+    queries.append(obj)
 
-    profit = income - expenses
+# Reads objects from the data file
+def read_objects(filter_func=None):
+    results = []
+    with open("data.txt", "r") as file:
+        for line in file:
+            line = line.strip()
+            if not line:
+                continue
+            parts = line.split(" - ")
+            class_name, raw_data = parts[0], parts[1:]
+            if class_name not in globals():
+                continue
+            obj = parse_data(class_name, raw_data)
+            if filter_func is None or filter_func(class_name, obj):
+                results.append(obj)
+    return results
 
-    income = income.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-    expenses = expenses.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-    profit = profit.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+def get_monthly_income(month):
+    matches = read_objects(lambda name, obj: name == "payments" and obj.date_of.month == month)
+    return round(sum(obj.amount for obj in matches), 2)
 
-    return income, expenses, profit
+def get_monthly_expenses(month):
+    matches = read_objects(lambda name, obj: name == "expenses" and obj.date_of.month == month)
+    monthly_total = round(sum(obj.amount for obj in matches if obj.monthly), 2)
+    yearly_total = round(sum(obj.amount for obj in matches if obj.yearly), 2)
+    other_total = round(sum(obj.amount for obj in matches if not obj.monthly and not obj.yearly), 2)
+    total = round(monthly_total + yearly_total + other_total, 2)
+    return monthly_total, yearly_total, other_total, total
 
-def get_monthly_data():
-    df = pd.read_csv(FILE)
+# Writes things in lists to data files
+def write_objects():
+    with open("data.txt", "a") as file:
+        for obj in created_object_list:
+            file.write(str(obj) + "\n")
+    created_object_list.clear()
 
-    df['Amount'] = pd.to_numeric(df['Amount'], errors='coerce')
-    df['Date'] = pd.to_datetime(df['Date'], format='%m/%d/%y', errors='coerce')
-
-    df['Month'] = df['Date'].dt.to_period('M')
-
-    grouped = df.groupby(['Month', 'Type'])['Amount'].sum().unstack().fillna(0)
-
-    grouped['Profit'] = grouped.get('+', 0) - grouped.get('-', 0)
-
-    grouped = grouped.sort_index()
-    grouped = grouped.tail(6)
-
-    return grouped
+    with open("commands.py", "w") as file:
+        file.write("from main import add_object, add_query, write_objects, write_queries\n")
+        file.write("from datetime import date")
 
 
-def draw_graph():
-    for widget in graph_frame.winfo_children():
-        widget.destroy()
+def write_queries():
+    with open("results.txt", "a") as file:
+        for query in queries:
+            file.write(str(query) + "\n" + "\n")
+    queries.clear()
 
-    data = get_monthly_data()
-
-    fig, ax = plt.subplots(figsize=(7, 4))
-
-    x = range(len(data.index))
-
-    income_vals = data.get('+', [])
-    profit_vals = data['Profit']
-
-    ax.bar(x, income_vals, width=0.4, label="Income")
-    ax.bar([i + 0.4 for i in x], profit_vals, width=0.4, label="Profit")
-
-    months = data.index.to_timestamp()
-    labels = [dt.strftime('%b %Y') for dt in months]
-
-    ax.set_xticks([i + 0.2 for i in x])
-    ax.set_xticklabels(labels, rotation=30, ha='right', fontsize=10)
-
-    ax.axhline(0, color='black', linewidth=1.5)
-
-    ax.grid(axis='y', linestyle='--', alpha=0.4)
-
-    ax.set_title("Monthly Summary")
-    ax.legend()
-
-    fig.tight_layout()
-
-    canvas = FigureCanvasTkAgg(fig, master=graph_frame)
-    canvas.draw()
-    canvas.get_tk_widget().pack(fill='both', expand=True)
-
-def save_entry():
-    new_data = {
-        "Amount": amount_entry.get(),
-        "Date": date_entry.get(),
-        "Type": type_var.get(),
-        "Method": method_var.get()
-    }
-
-    df = pd.read_csv(FILE)
-    df = pd.concat([df, pd.DataFrame([new_data])], ignore_index=True)
-    df.to_csv(FILE, index=False)
-
-    refresh_dashboard()
-
-def set_today():
-    today = datetime.now().strftime("%m/%d/%y")
-    date_entry.delete(0, tk.END)
-    date_entry.insert(0, today)
-
-def refresh_dashboard():
-    income, expenses, profit = calculate()
-
-    income_label.config(text=f"Income: ${income}", fg="black")
-    expenses_label.config(text=f"Expenses: ${expenses}", fg="red")
-
-    profit_color = "green" if profit >= 0 else "red"
-    profit_label.config(text=f"Profit: ${profit}", fg=profit_color)
-
-    draw_graph()
-
-root = tk.Tk()
-root.title("Finance Tracker")
-
-notebook = ttk.Notebook(root)
-notebook.pack(fill='both', expand=True)
-
-tab1 = tk.Frame(notebook)
-notebook.add(tab1, text="Dashboard")
-
-income_label = tk.Label(tab1, font=("Arial", 16))
-expenses_label = tk.Label(tab1, font=("Arial", 16))
-profit_label = tk.Label(tab1, font=("Arial", 16))
-
-income_label.pack(pady=5)
-expenses_label.pack(pady=5)
-profit_label.pack(pady=5)
-
-graph_frame = tk.Frame(tab1)
-graph_frame.pack(fill='both', expand=True)
-
-tab2 = tk.Frame(notebook)
-notebook.add(tab2, text="New Entry")
-
-tk.Label(tab2, text="Amount").pack()
-amount_entry = tk.Entry(tab2)
-amount_entry.pack()
-
-tk.Label(tab2, text="Type").pack()
-type_var = tk.StringVar()
-type_dropdown = ttk.Combobox(tab2, textvariable=type_var, values=["+", "-"])
-type_dropdown.pack()
-
-tk.Label(tab2, text="Date").pack()
-date_entry = tk.Entry(tab2)
-date_entry.pack()
-
-tk.Button(tab2, text="Today", command=set_today).pack(pady=5)
-
-tk.Label(tab2, text="Method").pack()
-method_var = tk.StringVar()
-method_dropdown = ttk.Combobox(tab2, textvariable=method_var,
-                              values=["Cash", "Card", "Check", "Other"])
-method_dropdown.pack()
-
-tk.Button(tab2, text="Save Entry", command=save_entry).pack(pady=10)
-
-refresh_dashboard()
-
-root.mainloop()
+    with open("commands.py", "w") as file:
+        file.write("from main import add_object, add_query, write_objects, write_queries\n")
+        file.write("from datetime import date")
